@@ -117,6 +117,19 @@ export class GameDO extends DurableObject {
   turn: Color = 'b';
   gameOver: { reason: string; winner: string | null } | null = null;
 
+  seats: Partial<Record<'black' | 'red', { hash: string; disconnectedAt: number | null }>> = {};
+  ready: Promise<void>;
+  joinQueue: Promise<void> = Promise.resolve();
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    this.ready = ctx.blockConcurrencyWhile(async () => {
+      this.seats = await ctx.storage.get('seats') ?? {};
+      for (const seat of Object.values(this.seats)) if (seat && seat.disconnectedAt === null) seat.disconnectedAt = Date.now();
+      await ctx.storage.put('seats', this.seats);
+    });
+  }
+
   async fetch(req: Request): Promise<Response> {
     if (req.headers.get('Upgrade') !== 'websocket') {
       return new Response('Expected websocket', { status: 426 });
@@ -125,24 +138,61 @@ export class GameDO extends DurableObject {
     const [client, server] = pair;
     server.accept();
 
-    const taken = new Set(this.players.map(p => p.role));
-    const role: PlayerRole = !taken.has('black') ? 'black' : !taken.has('red') ? 'red' : 'spectator';
-
-    if (role !== 'spectator') {
-      this.players.push({ ws: server, role });
-      this.broadcast({ type: 'opponent_joined' }, server);
-    }
-
-    this.send(server, {
-      type: 'state', board: this.board, turn: this.turn,
-      yourRole: role, opponentConnected: this.players.length === 2, gameOver: this.gameOver,
+    let joined = false;
+    let closed = false;
+    const join = (token?: string) => {
+      if (joined || closed) return;
+      joined = true;
+      clearTimeout(legacyTimer);
+      this.joinQueue = this.joinQueue.then(async () => {
+        await this.ready;
+        if (!closed) await this.join(server, token, () => closed);
+      }).catch(() => { try { server.close(1011, 'Unable to join'); } catch {} });
+    };
+    const legacyTimer = setTimeout(() => join(), 500);
+    server.addEventListener('message', (e) => {
+      if (!joined) {
+        try {
+          const msg = JSON.parse(e.data as string);
+          if (msg.type === 'join') { join(typeof msg.seatToken === 'string' ? msg.seatToken : undefined); return; }
+        } catch {}
+        join();
+      }
+      void this.joinQueue.then(() => this.onMessage(server, e.data as string));
     });
-
-    server.addEventListener('message', (e) => this.onMessage(server, e.data as string));
-    server.addEventListener('close', () => this.onClose(server));
-    server.addEventListener('error', () => this.onClose(server));
-
+    const close = () => { closed = true; clearTimeout(legacyTimer); this.onClose(server); };
+    server.addEventListener('close', close);
+    server.addEventListener('error', close);
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async join(ws: WebSocket, token: string | undefined, isClosed: () => boolean): Promise<void> {
+    const roles = ['black', 'red'] as const;
+    const hash = token && /^[0-9a-f]{64}$/.test(token) ? await this.hashToken(token) : null;
+    if (isClosed()) return;
+    const returning = roles.find(role => hash && this.seats[role]?.hash === hash);
+    const role: PlayerRole = returning ?? roles.find(role => !this.players.some(p => p.role === role) &&
+      (!this.seats[role] || (this.seats[role]!.disconnectedAt !== null && Date.now() - this.seats[role]!.disconnectedAt! >= 60000))) ?? 'spectator';
+    let seatToken: string | undefined;
+    if (role !== 'spectator') {
+      seatToken = returning ? token : Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+      const tokenHash = await this.hashToken(seatToken!);
+      if (isClosed()) return;
+      const old = this.players.find(p => p.role === role);
+      if (old) { this.players = this.players.filter(p => p !== old); try { old.ws.close(4001, 'Seat taken over'); } catch {} }
+      this.seats[role] = { hash: tokenHash, disconnectedAt: null };
+      await this.ctx.storage.put('seats', this.seats);
+      if (isClosed()) { this.seats[role]!.disconnectedAt = Date.now(); await this.ctx.storage.put('seats', this.seats); return; }
+      this.players.push({ ws, role });
+      this.broadcast({ type: 'opponent_joined' }, ws);
+    }
+    this.send(ws, { type: 'state', board: this.board, turn: this.turn, yourRole: role,
+      opponentConnected: this.players.length === 2, gameOver: this.gameOver, ...(seatToken ? { seatToken } : {}) });
+  }
+
+  async hashToken(token: string): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   }
 
   onMessage(ws: WebSocket, data: string): void {
@@ -205,7 +255,11 @@ export class GameDO extends DurableObject {
   }
 
   onClose(ws: WebSocket): void {
+    const player = this.players.find(p => p.ws === ws);
+    if (!player || player.role === 'spectator') return;
     this.players = this.players.filter(p => p.ws !== ws);
+    const seat = this.seats[player.role];
+    if (seat) { seat.disconnectedAt = Date.now(); void this.ctx.storage.put('seats', this.seats); }
     this.broadcast({ type: 'opponent_left' });
   }
 

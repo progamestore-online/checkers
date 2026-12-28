@@ -1,0 +1,44 @@
+import { afterEach, expect, it, vi } from 'vitest';
+vi.mock('cloudflare:workers', () => ({ DurableObject: class { ctx: unknown; constructor(ctx: unknown) { this.ctx = ctx; } } }));
+import { GameDO } from '../../src/worker';
+
+class Socket extends EventTarget {
+  peer!: Socket; messages: any[] = []; closed?: number;
+  accept() {} send(data: string) { this.peer.messages.push(JSON.parse(data)); }
+  message(data: unknown) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); }
+  close(code = 1000) { this.closed = code; this.dispatchEvent(new Event('close')); }
+}
+const pairs: Pair[] = [];
+class Pair { 0 = new Socket(); 1 = new Socket(); *[Symbol.iterator]() { yield this[0]; yield this[1]; } constructor() { this[0].peer = this[1]; this[1].peer = this[0]; pairs.push(this); } }
+function setup() {
+  const values = new Map<string, unknown>();
+  const storage = { get: vi.fn(async (key: string) => values.get(key)), put: vi.fn(async (key: string, value: unknown) => { values.set(key, structuredClone(value)); }) };
+  const ctx = { storage, blockConcurrencyWhile: (fn: () => Promise<void>) => fn() };
+  return { game: new GameDO(ctx as never, {} as never), ctx, values };
+}
+async function connect(game: GameDO, token?: string) {
+  await game.fetch(new Request('https://example.com', { headers: { Upgrade: 'websocket' } }));
+  const pair = pairs.at(-1)!;
+  pair[1].message({ type: 'join', ...(token ? { seatToken: token } : {}) });
+  await vi.waitFor(() => expect(pair[0].messages.some(m => m.type === 'state')).toBe(true));
+  return { client: pair[0], server: pair[1], state: pair[0].messages.find(m => m.type === 'state')! };
+}
+const NativeResponse = globalThis.Response;
+vi.stubGlobal('WebSocketPair', Pair);
+vi.stubGlobal('Response', class extends NativeResponse { constructor(body: BodyInit | null, init: ResponseInit) { super(body, { ...init, status: init.status === 101 ? 200 : init.status }); } });
+afterEach(() => { pairs.length = 0; vi.restoreAllMocks(); });
+
+it('reserves and reclaims seats, including takeover of a live socket', async () => {
+  const { game, values } = setup();
+  const black = await connect(game); const red = await connect(game);
+  expect(black.state.yourRole).toBe('black'); expect(red.state.yourRole).toBe('red');
+  expect(black.state.seatToken).toMatch(/^[0-9a-f]{64}$/);
+  const takeover = await connect(game, black.state.seatToken);
+  expect(takeover.state.yourRole).toBe('black'); expect(black.server.closed).toBe(4001);
+  takeover.server.close();
+  expect((await connect(game)).state.yourRole).toBe('spectator');
+  expect((await connect(game, black.state.seatToken)).state.yourRole).toBe('black');
+  expect(JSON.stringify([...values])).not.toContain(black.state.seatToken);
+  expect(JSON.stringify(red.client.messages)).not.toContain(black.state.seatToken);
+});
+
