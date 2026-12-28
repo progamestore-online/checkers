@@ -2,8 +2,14 @@
   "name": "checkers",
   "private": true,
   "packageManager": "pnpm@10.30.3",
-  "engines": { "node": ">=22" },
-  "pnpm": { "onlyBuiltDependencies": ["esbuild"] },
+  "engines": {
+    "node": ">=22"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
   "scripts": {
     "dev": "pnpm --filter @checkers/web dev",
     "build": "pnpm --filter @checkers/web build",
@@ -11,5 +17,8 @@
     "typecheck": "pnpm --filter @checkers/web exec tsc -b",
     "test": "pnpm --filter @checkers/web test",
     "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
   }
 }

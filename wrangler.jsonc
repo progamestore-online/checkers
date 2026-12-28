@@ -4,8 +4,13 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-05-01",
 
-  // Multiplayer Worker only — serves /api/rooms/* for WebSocket DO.
-  // Static SPA is hosted on R2 via the shared host worker.
+  "workers_dev": true,
+  "assets": {
+    "directory": "./web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
 
   "durable_objects": {
     "bindings": [{ "name": "GAME", "class_name": "GameDO" }]
@@ -14,6 +19,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameDO"] }],
 
   "routes": [
-    { "pattern": "checkers.progamestore.online/api/*", "zone_name": "progamestore.online" }
+    { "pattern": "checkers.progamestore.online/*", "zone_name": "progamestore.online" }
   ]
 }

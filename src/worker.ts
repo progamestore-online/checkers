@@ -221,23 +221,24 @@ export class GameDO extends DurableObject {
 }
 
 // --- Worker ---
-// Multiplayer API only. Static SPA is served from R2 by the host worker.
-
 interface Env {
   GAME: DurableObjectNamespace;
+  ASSETS: Fetcher;
 }
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
 
-    // CORS for cross-origin WebSocket + fetch from the R2-hosted SPA
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+
+    // Preserve the existing API's CORS behavior.
     const corsHeaders: Record<string, string> = {
       'Access-Control-Allow-Origin': req.headers.get('Origin') || '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
     };
-    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
+    if (req.method === 'OPTIONS' && (url.pathname === '/api/rooms/new' || /^\/api\/rooms\/[a-z0-9-]+\/ws$/.test(url.pathname))) return new Response(null, { status: 204, headers: corsHeaders });
 
     if (url.pathname === '/api/rooms/new') {
       if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
