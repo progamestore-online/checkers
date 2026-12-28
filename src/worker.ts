@@ -117,6 +117,7 @@ export class GameDO extends DurableObject {
   board: Board = initialBoard();
   turn: Color = 'b';
   gameOver: { reason: string; winner: string | null } | null = null;
+  mustContinue: number | null = null;
 
   seats: Partial<Record<'black' | 'red', { hash: string; disconnectedAt: number | null }>> = {};
   ready: Promise<void>;
@@ -125,8 +126,8 @@ export class GameDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
     this.ready = ctx.blockConcurrencyWhile(async () => {
-      const saved = await ctx.storage.get<{ board: Board; turn: Color; gameOver: { reason: string; winner: string | null } | null }>('game');
-      if (saved) { this.board = saved.board; this.turn = saved.turn; this.gameOver = saved.gameOver; }
+      const saved = await ctx.storage.get<{ board: Board; turn: Color; gameOver: { reason: string; winner: string | null } | null; mustContinue?: number | null }>('game');
+      if (saved) { this.board = saved.board; this.turn = saved.turn; this.gameOver = saved.gameOver; this.mustContinue = saved.mustContinue ?? null; }
       this.seats = await ctx.storage.get('seats') ?? {};
       for (const seat of Object.values(this.seats)) if (seat && seat.disconnectedAt === null) seat.disconnectedAt = Date.now();
       await ctx.storage.put('seats', this.seats);
@@ -191,7 +192,7 @@ export class GameDO extends DurableObject {
     }
     if (role === 'spectator') this.spectators.add(ws);
     this.send(ws, { type: 'state', board: this.board, turn: this.turn, yourRole: role,
-      opponentConnected: this.players.length === 2, gameOver: this.gameOver, ...(seatToken ? { seatToken } : {}) });
+      opponentConnected: this.players.length === 2, gameOver: this.gameOver, mustContinue: this.mustContinue, ...(seatToken ? { seatToken } : {}) });
   }
 
   async hashToken(token: string): Promise<string> {
@@ -200,7 +201,7 @@ export class GameDO extends DurableObject {
   }
 
   async persist(): Promise<void> {
-    await this.ctx.storage.put('game', { board: this.board, turn: this.turn, gameOver: this.gameOver });
+    await this.ctx.storage.put('game', { board: this.board, turn: this.turn, gameOver: this.gameOver, mustContinue: this.mustContinue });
   }
 
   async onMessage(ws: WebSocket, data: string): Promise<void> {
@@ -215,7 +216,7 @@ export class GameDO extends DurableObject {
       if (this.gameOver) return this.send(ws, { type: 'error', message: 'Game is over' });
       if (this.turn !== playerColor) return this.send(ws, { type: 'error', message: 'Not your turn' });
 
-      const legal = getAllMoves(this.board, playerColor);
+      const legal = this.mustContinue === null ? getAllMoves(this.board, playerColor) : getMoves(this.board, this.mustContinue).filter(m => m.captures.length > 0);
       const move = legal.find(m => m.from === msg.from && m.to === msg.to);
       if (!move) return this.send(ws, { type: 'error', message: 'Illegal move' });
 
@@ -225,6 +226,7 @@ export class GameDO extends DurableObject {
       if (move.captures.length > 0) {
         const continuations = getMoves(this.board, move.to).filter(m => m.captures.length > 0);
         if (continuations.length > 0) {
+          this.mustContinue = move.to;
           await this.persist();
           this.broadcast({
             type: 'move', from: move.from, to: move.to, captures: move.captures,
@@ -234,6 +236,7 @@ export class GameDO extends DurableObject {
         }
       }
 
+      this.mustContinue = null;
       this.turn = this.turn === 'r' ? 'b' : 'r';
       this.gameOver = checkGameOver(this.board, this.turn);
       await this.persist();
@@ -246,6 +249,7 @@ export class GameDO extends DurableObject {
 
     if (msg.type === 'resign') {
       if (this.gameOver) return;
+      this.mustContinue = null;
       this.gameOver = { reason: 'resigned', winner: playerColor === 'r' ? 'b' : 'r' };
       await this.persist();
       this.broadcast({ type: 'move', board: this.board, turn: this.turn, gameOver: this.gameOver });
@@ -256,6 +260,7 @@ export class GameDO extends DurableObject {
       this.board = initialBoard();
       this.turn = 'b';
       this.gameOver = null;
+      this.mustContinue = null;
       await this.persist();
       for (const p of [...this.players, ...Array.from(this.spectators, ws => ({ ws, role: 'spectator' as const }))]) {
         this.send(p.ws, {

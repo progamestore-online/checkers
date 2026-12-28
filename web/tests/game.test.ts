@@ -67,3 +67,18 @@ it('restores the board, turn and result after a room restart', async () => {
   expect(visitor.state.board[12]).toBe('b'); expect(visitor.state.board[8]).toBeNull();
   expect(visitor.state.turn).toBe('r'); expect(visitor.state.gameOver.reason).toBe('resigned');
 });
+it('requires the same piece to continue a multi-jump after restart', async () => {
+  const first = setup(); const black = await connect(first.game); await connect(first.game);
+  first.game.board = Array(32).fill(null); first.game.board[9] = 'b'; first.game.board[8] = 'b';
+  first.game.board[14] = 'r'; first.game.board[23] = 'r'; first.game.board[13] = 'r';
+  black.server.message({ type: 'move', from: 9, to: 18 });
+  await vi.waitFor(() => expect(black.client.messages.some(m => m.mustContinue === 18)).toBe(true));
+  const restored = new GameDO(first.ctx as never, {} as never);
+  const resumed = await connect(restored, black.state.seatToken);
+  expect(resumed.state.mustContinue).toBe(18);
+  resumed.server.message({ type: 'move', from: 8, to: 17 });
+  await vi.waitFor(() => expect(resumed.client.messages.some(m => m.message === 'Illegal move')).toBe(true));
+  expect(restored.board[8]).toBe('b');
+  resumed.server.message({ type: 'move', from: 18, to: 27 });
+  await vi.waitFor(() => expect(restored.board[27]).toBe('b'));
+});

@@ -6,7 +6,7 @@ type Piece = 'r' | 'R' | 'b' | 'B' | null;
 type Board = Piece[];
 
 type ServerMsg =
-  | { type: 'state'; board: Board; turn: string; yourRole: string; opponentConnected: boolean; gameOver: { reason: string; winner: string | null } | null }
+  | { type: 'state'; board: Board; turn: string; yourRole: string; opponentConnected: boolean; mustContinue?: number | null; gameOver: { reason: string; winner: string | null } | null }
   | { type: 'move'; from: number; to: number; captures: number[]; board: Board; turn: string; gameOver: { reason: string; winner: string | null } | null; mustContinue?: number }
   | { type: 'opponent_joined' }
   | { type: 'opponent_left' }
@@ -46,7 +46,7 @@ export default function App() {
         setMyRole(msg.yourRole);
         setOpponentConnected(msg.opponentConnected);
         setGameOver(msg.gameOver);
-        setMustContinue(null);
+        setMustContinue(msg.mustContinue ?? null);
         setSelected(null);
       }
       if (msg.type === 'move') {
