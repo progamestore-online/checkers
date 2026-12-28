@@ -125,6 +125,8 @@ export class GameDO extends DurableObject {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env);
     this.ready = ctx.blockConcurrencyWhile(async () => {
+      const saved = await ctx.storage.get<{ board: Board; turn: Color; gameOver: { reason: string; winner: string | null } | null }>('game');
+      if (saved) { this.board = saved.board; this.turn = saved.turn; this.gameOver = saved.gameOver; }
       this.seats = await ctx.storage.get('seats') ?? {};
       for (const seat of Object.values(this.seats)) if (seat && seat.disconnectedAt === null) seat.disconnectedAt = Date.now();
       await ctx.storage.put('seats', this.seats);
@@ -159,7 +161,7 @@ export class GameDO extends DurableObject {
         } catch {}
         join();
       }
-      void this.joinQueue.then(() => this.onMessage(server, e.data as string));
+      this.joinQueue = this.joinQueue.then(() => this.onMessage(server, e.data as string)).catch(() => { try { server.close(1011, 'Unable to process message'); } catch {} });
     });
     const close = () => { closed = true; clearTimeout(legacyTimer); this.onClose(server); };
     server.addEventListener('close', close);
@@ -197,7 +199,11 @@ export class GameDO extends DurableObject {
     return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  onMessage(ws: WebSocket, data: string): void {
+  async persist(): Promise<void> {
+    await this.ctx.storage.put('game', { board: this.board, turn: this.turn, gameOver: this.gameOver });
+  }
+
+  async onMessage(ws: WebSocket, data: string): Promise<void> {
     let msg: { type: string; from?: number; to?: number };
     try { msg = JSON.parse(data); } catch { return; }
 
@@ -219,6 +225,7 @@ export class GameDO extends DurableObject {
       if (move.captures.length > 0) {
         const continuations = getMoves(this.board, move.to).filter(m => m.captures.length > 0);
         if (continuations.length > 0) {
+          await this.persist();
           this.broadcast({
             type: 'move', from: move.from, to: move.to, captures: move.captures,
             board: this.board, turn: this.turn, gameOver: null, mustContinue: move.to,
@@ -229,6 +236,7 @@ export class GameDO extends DurableObject {
 
       this.turn = this.turn === 'r' ? 'b' : 'r';
       this.gameOver = checkGameOver(this.board, this.turn);
+      await this.persist();
       this.broadcast({
         type: 'move', from: move.from, to: move.to, captures: move.captures,
         board: this.board, turn: this.turn, gameOver: this.gameOver,
@@ -239,6 +247,7 @@ export class GameDO extends DurableObject {
     if (msg.type === 'resign') {
       if (this.gameOver) return;
       this.gameOver = { reason: 'resigned', winner: playerColor === 'r' ? 'b' : 'r' };
+      await this.persist();
       this.broadcast({ type: 'move', board: this.board, turn: this.turn, gameOver: this.gameOver });
       return;
     }
@@ -247,6 +256,7 @@ export class GameDO extends DurableObject {
       this.board = initialBoard();
       this.turn = 'b';
       this.gameOver = null;
+      await this.persist();
       for (const p of [...this.players, ...Array.from(this.spectators, ws => ({ ws, role: 'spectator' as const }))]) {
         this.send(p.ws, {
           type: 'state', board: this.board, turn: this.turn,

@@ -56,3 +56,14 @@ it('sends moves, results and new games to spectators without allowing them to mo
   black.server.message({ type: 'new_game' });
   await vi.waitFor(() => expect(spectator.client.messages.filter(m => m.type === 'state').length).toBe(2));
 });
+it('restores the board, turn and result after a room restart', async () => {
+  const first = setup(); const black = await connect(first.game); await connect(first.game);
+  black.server.message({ type: 'move', from: 8, to: 12 });
+  await vi.waitFor(() => expect(first.game.turn).toBe('r'));
+  black.server.message({ type: 'resign' });
+  await vi.waitFor(() => expect(first.game.gameOver?.reason).toBe('resigned'));
+  const restored = new GameDO(first.ctx as never, {} as never);
+  const visitor = await connect(restored);
+  expect(visitor.state.board[12]).toBe('b'); expect(visitor.state.board[8]).toBeNull();
+  expect(visitor.state.turn).toBe('r'); expect(visitor.state.gameOver.reason).toBe('resigned');
+});
