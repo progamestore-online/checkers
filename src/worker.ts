@@ -220,10 +220,12 @@ export class GameDO extends DurableObject {
       const move = legal.find(m => m.from === msg.from && m.to === msg.to);
       if (!move) return this.send(ws, { type: 'error', message: 'Illegal move' });
 
+      const wasKing = isKing(this.board[move.from]);
       this.board = applyMove(this.board, move);
+      const crowned = !wasKing && isKing(this.board[move.to]);
 
       // Multi-jump: if this was a capture, check for continuation jumps from landing square
-      if (move.captures.length > 0) {
+      if (move.captures.length > 0 && !crowned) {
         const continuations = getMoves(this.board, move.to).filter(m => m.captures.length > 0);
         if (continuations.length > 0) {
           this.mustContinue = move.to;
