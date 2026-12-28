@@ -82,3 +82,11 @@ it('requires the same piece to continue a multi-jump after restart', async () =>
   resumed.server.message({ type: 'move', from: 18, to: 27 });
   await vi.waitFor(() => expect(restored.board[27]).toBe('b'));
 });
+
+it('does not announce a live seat takeover as an opponent joining', async () => {
+  const { game } = setup();
+  const black = await connect(game); const red = await connect(game);
+  red.client.messages.length = 0;
+  await connect(game, black.state.seatToken);
+  expect(red.client.messages.filter(m => m.type === 'opponent_joined')).toHaveLength(0);
+});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -39,4 +39,19 @@ it('waits for the first state, displays pieces and invite, and reconnects after 
   act(() => Socket.instances[1].drop());
   cleanup(); act(() => vi.advanceTimersByTime(30000));
   expect(Socket.instances).toHaveLength(2);
+});
+
+it('lets a replaced tab take its seat back without automatically reconnecting', () => {
+  vi.useFakeTimers(); vi.stubGlobal('WebSocket', Socket); history.replaceState(null, '', '/?room=abc123');
+  render(<App />);
+  act(() => Socket.instances[0].open());
+  act(() => Socket.instances[0].message({ type: 'state', board: Array(32).fill(null), turn: 'b', yourRole: 'black', opponentConnected: true, gameOver: null, seatToken: 'token' }));
+  act(() => Socket.instances[0].dispatchEvent(new CloseEvent('close', { code: 4001 })));
+  expect(screen.getByText('This game is open in another tab')).toBeTruthy();
+  act(() => vi.advanceTimersByTime(30000));
+  expect(Socket.instances).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: /take.*back/i }));
+  expect(Socket.instances).toHaveLength(2);
+  act(() => Socket.instances[1].open());
+  expect(JSON.parse(Socket.instances[1].send.mock.calls[0][0])).toEqual({ type: 'join', seatToken: 'token' });
 });
