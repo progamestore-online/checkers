@@ -188,7 +188,7 @@ export class GameDO extends DurableObject {
       await this.ctx.storage.put('seats', this.seats);
       if (isClosed()) { this.seats[role]!.disconnectedAt = Date.now(); await this.ctx.storage.put('seats', this.seats); return; }
       this.players.push({ ws, role });
-      this.broadcast({ type: 'opponent_joined' }, ws);
+      if (!old) this.broadcast({ type: 'opponent_joined' }, ws);
     }
     if (role === 'spectator') this.spectators.add(ws);
     this.send(ws, { type: 'state', board: this.board, turn: this.turn, yourRole: role,

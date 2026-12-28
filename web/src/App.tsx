@@ -113,7 +113,8 @@ export default function App() {
     <GameShell topbar={<GameTopbar title="Checkers" actions={<GameAuth />} />}>
       <main className="game">
         <div className="status" role="status">
-          <strong>{connection.status === 'reconnecting' ? 'Reconnecting...' : !receivedState || connection.status !== 'connected' ? 'Connecting...' : statusText}</strong>
+          <strong>{connection.status === 'replaced' ? 'This game is open in another tab' : connection.status === 'reconnecting' ? 'Reconnecting...' : !receivedState || connection.status !== 'connected' ? 'Connecting...' : statusText}</strong>
+          {connection.status === 'replaced' && <button onClick={connection.takeBack}>Take seat back</button>}
           {receivedState && connection.status === 'connected' && !opponentConnected && <>
             <span>Invite a friend to play.</span>
             <button className="share" onClick={async () => {

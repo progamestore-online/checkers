@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting';
+type Status = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'replaced';
 export function useRoomConnection<TServer, TClient>(roomId: string | null, onMessage: (message: TServer) => void) {
   const [status, setStatus] = useState<Status>('idle');
   const socket = useRef<WebSocket | null>(null);
   const handler = useRef(onMessage);
+  const reconnect = useRef<(() => void) | null>(null);
   useEffect(() => { handler.current = onMessage; }, [onMessage]);
   useEffect(() => {
     if (!roomId) { setStatus('idle'); return; }
@@ -25,17 +26,19 @@ export function useRoomConnection<TServer, TClient>(roomId: string | null, onMes
       ws.addEventListener('close', event => {
         if (stopped) return;
         socket.current = null;
-        if (event.code === 4001) { stopped = true; setStatus('idle'); return; }
+        if (event.code === 4001) { setStatus('replaced'); return; }
         setStatus('reconnecting');
         timer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 30000);
       });
     };
+    reconnect.current = connect;
     connect();
-    return () => { stopped = true; clearTimeout(timer); socket.current?.close(1000); socket.current = null; };
+    return () => { reconnect.current = null; stopped = true; clearTimeout(timer); socket.current?.close(1000); socket.current = null; };
   }, [roomId]);
   const send = useCallback((message: TClient) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
   }, []);
-  return { status, send };
+  const takeBack = useCallback(() => { reconnect.current?.(); }, []);
+  return { status, send, takeBack };
 }
