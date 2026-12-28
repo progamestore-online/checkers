@@ -42,3 +42,17 @@ it('reserves and reclaims seats, including takeover of a live socket', async () 
   expect(JSON.stringify(red.client.messages)).not.toContain(black.state.seatToken);
 });
 
+it('sends moves, results and new games to spectators without allowing them to move', async () => {
+  const { game } = setup();
+  const black = await connect(game); await connect(game); const spectator = await connect(game);
+  expect(spectator.state.yourRole).toBe('spectator');
+  spectator.server.message({ type: 'move', from: 8, to: 12 });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  expect(game.board[8]).toBe('b');
+  black.server.message({ type: 'move', from: 8, to: 12 });
+  await vi.waitFor(() => expect(spectator.client.messages.some(m => m.type === 'move' && m.from === 8)).toBe(true));
+  black.server.message({ type: 'resign' });
+  await vi.waitFor(() => expect(spectator.client.messages.some(m => m.gameOver?.reason === 'resigned')).toBe(true));
+  black.server.message({ type: 'new_game' });
+  await vi.waitFor(() => expect(spectator.client.messages.filter(m => m.type === 'state').length).toBe(2));
+});

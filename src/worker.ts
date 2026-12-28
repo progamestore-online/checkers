@@ -113,6 +113,7 @@ interface Player { ws: WebSocket; role: PlayerRole; }
 
 export class GameDO extends DurableObject {
   players: Player[] = [];
+  spectators = new Set<WebSocket>();
   board: Board = initialBoard();
   turn: Color = 'b';
   gameOver: { reason: string; winner: string | null } | null = null;
@@ -186,6 +187,7 @@ export class GameDO extends DurableObject {
       this.players.push({ ws, role });
       this.broadcast({ type: 'opponent_joined' }, ws);
     }
+    if (role === 'spectator') this.spectators.add(ws);
     this.send(ws, { type: 'state', board: this.board, turn: this.turn, yourRole: role,
       opponentConnected: this.players.length === 2, gameOver: this.gameOver, ...(seatToken ? { seatToken } : {}) });
   }
@@ -245,7 +247,7 @@ export class GameDO extends DurableObject {
       this.board = initialBoard();
       this.turn = 'b';
       this.gameOver = null;
-      for (const p of this.players) {
+      for (const p of [...this.players, ...Array.from(this.spectators, ws => ({ ws, role: 'spectator' as const }))]) {
         this.send(p.ws, {
           type: 'state', board: this.board, turn: this.turn,
           yourRole: p.role, opponentConnected: this.players.length === 2, gameOver: null,
@@ -255,6 +257,7 @@ export class GameDO extends DurableObject {
   }
 
   onClose(ws: WebSocket): void {
+    if (this.spectators.delete(ws)) return;
     const player = this.players.find(p => p.ws === ws);
     if (!player || player.role === 'spectator') return;
     this.players = this.players.filter(p => p.ws !== ws);
@@ -271,6 +274,7 @@ export class GameDO extends DurableObject {
     for (const p of this.players) {
       if (p.ws !== except) this.send(p.ws, msg);
     }
+    for (const ws of this.spectators) if (ws !== except) this.send(ws, msg);
   }
 }
 
