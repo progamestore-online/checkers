@@ -90,3 +90,13 @@ it('does not announce a live seat takeover as an opponent joining', async () => 
   await connect(game, black.state.seatToken);
   expect(red.client.messages.filter(m => m.type === 'opponent_joined')).toHaveLength(0);
 });
+
+it('ends a turn when a capture crowns a man despite a king jump being available', async () => {
+  const { game } = setup(); const black = await connect(game); await connect(game);
+  game.board = Array(32).fill(null); game.board[21] = 'b'; game.board[25] = 'r'; game.board[26] = 'r'; game.board[0] = 'r';
+  black.server.message({ type: 'move', from: 21, to: 30 });
+  await vi.waitFor(() => expect(black.client.messages.some(m => m.type === 'move')).toBe(true));
+  const move = black.client.messages.find(m => m.type === 'move');
+  expect(move.board[30]).toBe('B'); expect(move.turn).toBe('r');
+  expect(move.mustContinue ?? null).toBeNull(); expect(game.mustContinue).toBeNull();
+});

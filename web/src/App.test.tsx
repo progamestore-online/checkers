@@ -55,3 +55,17 @@ it('lets a replaced tab take its seat back without automatically reconnecting', 
   act(() => Socket.instances[1].open());
   expect(JSON.parse(Socket.instances[1].send.mock.calls[0][0])).toEqual({ type: 'join', seatToken: 'token' });
 });
+
+it('shows the crowned piece and opponent turn after the server ends the turn', () => {
+  vi.stubGlobal('WebSocket', Socket); history.replaceState(null, '', '/?room=abc123');
+  render(<App />); act(() => Socket.instances[0].open());
+  const board = Array(32).fill(null); board[21] = 'b'; board[25] = 'r'; board[26] = 'r'; board[0] = 'r';
+  act(() => Socket.instances[0].message({ type: 'state', board, turn: 'b', yourRole: 'black', opponentConnected: true, gameOver: null }));
+  const crowned = [...board]; crowned[21] = null; crowned[25] = null; crowned[30] = 'B';
+  act(() => Socket.instances[0].message({ type: 'move', from: 21, to: 30, captures: [25], board: crowned, turn: 'r', gameOver: null }));
+  expect(screen.getByLabelText('Square 31, black king')).toBeTruthy();
+  expect(screen.getByText("Opponent's turn")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Square 31, black king'));
+  fireEvent.click(screen.getByLabelText('Square 24, empty'));
+  expect(Socket.instances[0].send).toHaveBeenCalledTimes(1);
+});
