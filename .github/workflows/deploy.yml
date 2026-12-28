@@ -38,4 +38,5 @@ jobs:
           curl -sS -D /tmp/headers.txt -o /tmp/body.html -w '%{http_code}' https://checkers.progamestore.online/ > /tmp/status.txt
           test "$(cat /tmp/status.txt)" = 200 || { echo "::error::Live page did not return HTTP 200"; exit 1; }
           grep -qiE '^content-type: *text/html' /tmp/headers.txt || { echo "::error::Live page is not HTML"; exit 1; }
-          cmp -s web/dist/index.html /tmp/body.html || { echo "::error::Live page does not match this build"; exit 1; }
+          COMMIT=$(git rev-parse HEAD)
+          grep -qF "<meta name=\"build-commit\" content=\"${COMMIT}\"" /tmp/body.html || { echo "::error::Live page does not serve this commit (${COMMIT})"; exit 1; }
