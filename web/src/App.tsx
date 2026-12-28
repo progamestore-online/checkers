@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { useRoomConnection } from './useRoomConnection';
 import { GameShell, GameTopbar, GameAuth, GameButton, useRooms } from '@progamestore/games';
 
 type Piece = 'r' | 'R' | 'b' | 'B' | null;
@@ -24,7 +25,9 @@ function sqFromRowCol(row: number, col: number): number | null {
 }
 
 export default function App() {
-  const [roomId, setRoomId] = useState<string | null>(null);
+  const [roomId, setRoomId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('room'));
+  const [receivedState, setReceivedState] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [myRole, setMyRole] = useState('');
   const [board, setBoard] = useState<Board>(new Array(32).fill(null));
   const [turn, setTurn] = useState('b');
@@ -34,11 +37,10 @@ export default function App() {
   const [mustContinue, setMustContinue] = useState<number | null>(null);
   const [error, setError] = useState('');
 
-  const room = useRooms<ServerMsg, ClientMsg>({
-    gameId: 'checkers',
-    roomId,
-    onMessage(msg) {
+  const room = useRooms<ServerMsg, ClientMsg>({ gameId: 'checkers', roomId: null });
+  const connection = useRoomConnection<ServerMsg, ClientMsg>(roomId, (msg) => {
       if (msg.type === 'state') {
+        setReceivedState(true);
         setBoard(msg.board);
         setTurn(msg.turn);
         setMyRole(msg.yourRole);
@@ -57,11 +59,10 @@ export default function App() {
       if (msg.type === 'opponent_joined') setOpponentConnected(true);
       if (msg.type === 'opponent_left') setOpponentConnected(false);
       if (msg.type === 'error') { setError(msg.message); setTimeout(() => setError(''), 2000); }
-    },
   });
 
   const myColor = myRole === 'red' ? 'r' : myRole === 'black' ? 'b' : null;
-  const isMyTurn = myColor === turn && !gameOver;
+  const isMyTurn = connection.status === 'connected' && receivedState && opponentConnected && myColor === turn && !gameOver;
 
   const handleSquareClick = useCallback((sq: number) => {
     if (!isMyTurn) return;
@@ -73,7 +74,7 @@ export default function App() {
       // Must continue jumping from mustContinue square
       if (sq === mustContinue) { setSelected(sq); return; }
       if (selected === mustContinue) {
-        room.send({ type: 'move', from: mustContinue, to: sq });
+        connection.send({ type: 'move', from: mustContinue, to: sq });
         return;
       }
       setSelected(mustContinue);
@@ -89,13 +90,12 @@ export default function App() {
     if (pieceIsOurs) { setSelected(sq); return; }
 
     // Try to move
-    room.send({ type: 'move', from: selected, to: sq });
-  }, [isMyTurn, board, myColor, selected, mustContinue, room]);
+    connection.send({ type: 'move', from: selected, to: sq });
+  }, [isMyTurn, board, myColor, selected, mustContinue, connection]);
 
   if (!roomId) {
     return (
-      <GameShell topbar={<GameTopbar title="Checkers" />}>
-        <GameAuth />
+      <GameShell topbar={<GameTopbar title="Checkers" actions={<GameAuth />} />}>
         <Lobby
           onCreate={async () => { const id = await room.create(); setRoomId(id); }}
           onJoin={setRoomId}
@@ -110,26 +110,26 @@ export default function App() {
     : isMyTurn ? 'Your turn' : "Opponent's turn";
 
   return (
-    <GameShell topbar={<GameTopbar title="Checkers" stats={[{ label: 'Status', value: statusText }]} />}>
-      <GameAuth />
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '0.5rem', padding: '0.5rem' }}>
-        {!opponentConnected && (
-          <p style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>
-            Share room code: <strong>{roomId}</strong>
-          </p>
-        )}
-        {error && <p style={{ color: '#ef4444', fontSize: '0.8rem' }}>{error}</p>}
-        <BoardView
-          board={board}
-          selected={selected}
-          flipped={myRole === 'red'}
-          onClick={handleSquareClick}
-        />
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          {gameOver && <GameButton variant="primary" onClick={() => room.send({ type: 'new_game' })}>New Game</GameButton>}
-          {!gameOver && opponentConnected && <GameButton variant="ghost" onClick={() => room.send({ type: 'resign' })}>Resign</GameButton>}
+    <GameShell topbar={<GameTopbar title="Checkers" actions={<GameAuth />} />}>
+      <main className="game">
+        <div className="status" role="status">
+          <strong>{connection.status === 'reconnecting' ? 'Reconnecting...' : !receivedState || connection.status !== 'connected' ? 'Connecting...' : statusText}</strong>
+          {receivedState && connection.status === 'connected' && !opponentConnected && <>
+            <span>Invite a friend to play.</span>
+            <button className="share" onClick={async () => {
+              const url = new URL(window.location.href); url.searchParams.set('room', roomId);
+              try { await navigator.clipboard.writeText(url.toString()); setCopied(true); } catch { setError('Could not copy link. Share the room code instead: ' + roomId); }
+            }}>{copied ? 'Link copied' : 'Copy invite link'}</button>
+            <span>Room code: {roomId}</span>
+          </>}
         </div>
-      </div>
+        {error && <p role="alert" className="error">{error}</p>}
+        {receivedState && <BoardView board={board} selected={selected} flipped={myRole === 'red'} onClick={handleSquareClick} />}
+        <div className="game-actions">
+          {gameOver && <GameButton variant="primary" onClick={() => connection.send({ type: 'new_game' })}>New Game</GameButton>}
+          {!gameOver && opponentConnected && <GameButton variant="ghost" onClick={() => connection.send({ type: 'resign' })}>Resign</GameButton>}
+        </div>
+      </main>
     </GameShell>
   );
 }
@@ -137,12 +137,12 @@ export default function App() {
 function Lobby({ onCreate, onJoin }: { onCreate: () => void; onJoin: (id: string) => void }) {
   const [joinId, setJoinId] = useState('');
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '1rem' }}>
+    <div className="lobby">
       <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>Checkers</h1>
       <p style={{ color: 'var(--muted)' }}>Multiplayer checkers on ProGameStore</p>
       <GameButton variant="primary" size="lg" onClick={onCreate}>Create Room</GameButton>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        <input value={joinId} onChange={(e) => setJoinId(e.target.value)} placeholder="Room code"
+      <div className="join">
+        <input aria-label="Room code" value={joinId} onChange={(e) => setJoinId(e.target.value)} placeholder="Room code"
           style={{ padding: '0.5rem', borderRadius: '0.5rem', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--ink)' }} />
         <GameButton variant="secondary" onClick={() => joinId && onJoin(joinId)}>Join</GameButton>
       </div>
@@ -153,8 +153,6 @@ function Lobby({ onCreate, onJoin }: { onCreate: () => void; onJoin: (id: string
 function BoardView({ board, selected, flipped, onClick }: {
   board: Board; selected: number | null; flipped: boolean; onClick: (sq: number) => void;
 }) {
-  const size = Math.min(typeof window !== 'undefined' ? window.innerWidth - 32 : 400, 400);
-  const cellSize = size / 8;
 
   const cells: React.ReactNode[] = [];
   for (let row = 0; row < 8; row++) {
@@ -167,40 +165,23 @@ function BoardView({ board, selected, flipped, onClick }: {
       const isSelected = sq !== null && sq === selected;
 
       cells.push(
-        <div
-          key={`${row}-${col}`}
+        <button type="button" key={`${row}-${col}`} disabled={sq === null}
+          aria-label={sq === null ? 'Light square' : `Square ${sq + 1}${piece ? `, ${piece.toLowerCase() === 'r' ? 'red' : 'black'}${piece === piece.toUpperCase() ? ' king' : ''}` : ', empty'}`}
           onClick={() => sq !== null && onClick(sq)}
-          style={{
-            width: cellSize, height: cellSize,
-            background: isSelected ? '#7c3aed44' : isDark ? '#8b6914' : '#f5deb3',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: isDark ? 'pointer' : 'default',
-            position: 'relative',
-          }}
-        >
+          className={`square ${isDark ? 'dark' : 'light'} ${isSelected ? 'selected' : ''}`}>
+
           {piece && (
-            <div style={{
-              width: cellSize * 0.75, height: cellSize * 0.75,
-              borderRadius: '50%',
-              background: piece.toLowerCase() === 'r' ? '#dc2626' : '#1a1a1a',
-              border: `3px solid ${piece.toLowerCase() === 'r' ? '#fca5a5' : '#555'}`,
-              boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: cellSize * 0.3, fontWeight: 900, color: '#ffd700',
-            }}>
+            <span className={`piece ${piece.toLowerCase() === 'r' ? 'red' : 'black'}`}>
               {(piece === 'R' || piece === 'B') && 'K'}
-            </div>
+            </span>
           )}
-        </div>
+        </button>
       );
     }
   }
 
   return (
-    <div style={{
-      display: 'grid', gridTemplateColumns: `repeat(8, ${cellSize}px)`,
-      border: '3px solid var(--border)', borderRadius: '0.5rem', overflow: 'hidden',
-    }}>
+    <div className="board" aria-label="Checkers board">
       {cells}
     </div>
   );

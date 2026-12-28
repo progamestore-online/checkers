@@ -1,0 +1,29 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap');
+:root { color-scheme: light; --ink:#171323; --muted:#6b6477; --accent:#7545c9; --border:#ded8e9; --surface:#fff; --bg:#f8f6fc; --paper:var(--bg); --panel:var(--surface); --line:var(--border); }
+@media (prefers-color-scheme: dark) { :root { color-scheme:dark; --ink:#f5f1fc; --muted:#b5aabe; --accent:#bb9af5; --border:#443952; --surface:#211a2b; --bg:#120e19; } }
+* { box-sizing:border-box; }
+html, body, #root { margin:0; min-height:100%; width:100%; }
+body { font-family:Manrope, system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+button, input { font:inherit; }
+button { touch-action:manipulation; }
+button:focus-visible, input:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.lobby, .game { width:100%; min-width:0; display:flex; flex-direction:column; align-items:center; gap:1rem; padding:1rem; }
+.lobby { justify-content:center; min-height:65vh; text-align:center; }
+.lobby h1, .lobby p { margin:0; }
+.lobby p { color:var(--muted); }
+.join { display:flex; width:min(100%, 360px); gap:.5rem; }
+.join input { min-width:0; flex:1; min-height:44px; }
+.lobby button, .game-actions button { min-height:44px; }
+.game { gap:.75rem; height:100%; overflow-y:auto; padding:8px; }
+.status { display:flex; flex-direction:column; align-items:center; gap:.35rem; text-align:center; color:var(--muted); }
+.status strong { color:var(--ink); font-size:1.1rem; }
+.share { min-height:44px; padding:.5rem 1rem; border:1px solid var(--accent); border-radius:.65rem; background:var(--surface); color:var(--accent); font-weight:700; cursor:pointer; }
+.error { color:#d73c50; margin:0; }
+.board { width:min(100%, 400px); aspect-ratio:1; display:grid; grid-template-columns:repeat(8,1fr); border:2px solid var(--border); border-radius:.6rem; overflow:hidden; }
+.square { padding:0; border:0; min-width:0; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.square.light { background:#f0d9b5; cursor:default; }
+.square.dark { background:#b58863; }
+.square.selected { background:#9166ca; }
+.piece { width:76%; height:76%; border-radius:50%; border:3px solid; box-shadow:0 2px 4px #0006; display:grid; place-items:center; font-weight:800; color:#ffe48a; }
+.piece.red { background:#bd3546; border-color:#f28e9a; }
+.piece.black { background:#25202d; border-color:#79717e; }
